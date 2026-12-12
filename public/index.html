@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StayRescue — 24/7 Zero-Hold Hospitality Voice Concierge</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23ff385c'/%3E%3Cpath d='M32 14L15 29h5v19h24V29h5L32 14z' fill='white'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body class="mode-standby">
+    <!-- TOP HEADER -->
+    <header class="top-bar">
+      <div class="brand-wrap">
+        <div class="brand-mark">✦</div>
+        <div>
+          <h1 class="brand-name">StayRescue</h1>
+          <p class="brand-sub">24/7 ZERO-HOLD CHECK-IN CRISIS &amp; REBOOKING · TWILIO CONVERSATION RELAY</p>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <div class="status-pill" id="callStatusPill">READY · ZERO HOLD MUSIC</div>
+        <button id="toggleGuideBtn" class="btn-ghost" type="button">? How It Works</button>
+        <button id="openJudgeDrawerBtn" class="btn-ghost" type="button">⚙ Judge Tools</button>
+      </div>
+    </header>
+
+    <div id="toastBanner" class="toast-banner hidden" role="status"></div>
+
+    <!-- 3-STEP QUICK GUIDE (AUTO-HIDES WHEN CALL CONNECTS) -->
+    <section id="quickGuide" class="quick-guide">
+      <div class="quick-guide-card">
+        <div class="guide-head">
+          <div>
+            <span class="eyebrow">TRACK 1 · REAL-WORLD HOSPITALITY VOICE AI</span>
+            <h2>Stuck outside your rental at 2 AM? <span>Resolved in 60 seconds, zero hold music.</span></h2>
+          </div>
+          <div class="guide-btns">
+            <button id="guideStartBtn" class="btn-coral-sm" type="button">☎ Call Concierge Now</button>
+            <button id="dismissGuideBtn" class="btn-ghost" type="button">Hide</button>
+          </div>
+        </div>
+        <div class="guide-grid">
+          <div class="guide-step">
+            <span class="step-num">1</span>
+            <div>
+              <strong>Pick a 2 AM Crisis &amp; Call</strong>
+              <p>Choose Smart-Lock Lockout (Seattle), Host Cancellation (SF), or Safety Relocation (Austin), then tap <em>Call StayRescue Concierge</em>.</p>
+            </div>
+          </div>
+          <div class="guide-step">
+            <span class="step-num">2</span>
+            <div>
+              <strong>Private DTMF PIN + Natural Barge-In</strong>
+              <p>Punch demo Guest PIN <strong>4821#</strong> privately on the keypad, then interrupt anytime: <em>"Need 2 beds with free parking under $240!"</em></p>
+            </div>
+          </div>
+          <div class="guide-step">
+            <span class="step-num">3</span>
+            <div>
+              <strong>Zero-Hold Specialist Transfer &amp; Instant Pass</strong>
+              <p>Ask for <strong>Marcus (British Dispatch)</strong> or <strong>Elena (Trust &amp; Safety)</strong> for a live mid-call voice swap—or press <strong>1#</strong> to book instantly.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE "NEXT STEP" GUIDANCE BAR -->
+    <section id="objectiveBar" class="objective-bar tone-standby" aria-live="polite">
+      <div class="objective-inner">
+        <span class="objective-badge" id="objectiveBadge">STEP 1 · START CALL</span>
+        <div class="objective-text">
+          <strong id="objectiveHeadline">Click CALL STAYRESCUE CONCIERGE to connect live via Twilio WebRTC + ElevenLabs v4.</strong>
+          <span id="objectiveDetail">Your Live Trip Console updates automatically in real time as you speak or press keypad digits.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- MAIN 2-COLUMN WORKSPACE -->
+    <main class="workspace">
+      <!-- LEFT COLUMN: VOICE CONSOLE, SPECIALISTS, KEYPAD & TRANSCRIPT -->
+      <section class="col-left">
+        <!-- Scenario Selector -->
+        <div class="scenario-tabs" id="scenarioTabs"></div>
+
+        <!-- Active Specialist & Call Controls Card -->
+        <div class="card voice-card" id="voiceCard">
+          <div class="specialist-row">
+            <div class="specialist-id">
+              <div class="avatar-ring" id="specialistAvatar">CR</div>
+              <div>
+                <span class="eyebrow" id="specialistDept">FRONTLINE STAYRESCUE DESK</span>
+                <h2 class="specialist-name" id="specialistName">Chloe Rivera</h2>
+                <p class="specialist-role" id="specialistRole">24/7 Priority Travel Concierge</p>
+              </div>
+            </div>
+            <div class="voice-badges">
+              <span class="chip" id="activeLangChip">en-US</span>
+              <span class="chip muted-chip" id="activeActorChip">ElevenLabs v4</span>
+            </div>
+          </div>
+
+          <!-- Voice Equalizer -->
+          <div class="wave-box" id="waveBox">
+            <div class="wave-bars" id="waveBars" aria-hidden="true"></div>
+            <div class="wave-meta">
+              <span id="activityLabel">READY TO CONNECT · ELEVENLABS v4 + DEEPGRAM NOVA-3</span>
+              <span id="latencyLabel" class="muted"></span>
+            </div>
+          </div>
+
+          <!-- Primary Call Action Bar -->
+          <div class="call-bar">
+            <button id="primaryCallBtn" class="btn-coral-hero" type="button">
+              <span class="live-dot"></span>
+              <span id="primaryCallLabel">CALL STAYRESCUE CONCIERGE</span>
+            </button>
+            <button id="muteBtn" class="btn-outline hidden" type="button">Mute</button>
+            <button id="resetCaseBtn" class="btn-outline" type="button" title="Reset active scenario">↻ Reset</button>
+          </div>
+
+          <!-- Audition All 3 Specialist Voices -->
+          <div class="audition-bar">
+            <span class="audition-title">AUDITION SPECIALISTS:</span>
+            <div class="audition-list" id="auditionList"></div>
+          </div>
+        </div>
+
+        <!-- Keypad + Live Conversation Transcript -->
+        <div class="comms-split">
+          <div class="card keypad-card" id="keypadCard">
+            <div class="spot-badge hidden" id="keypadSpotBadge">🔐 PUNCH PIN 4821#</div>
+            <div class="card-head">
+              <span class="eyebrow">PRIVATE DTMF KEYPAD</span>
+              <span class="lcd-readout" id="keypadLcd">PIN: 4821#</span>
+            </div>
+            <div class="keypad-grid" id="keypadGrid">
+              <button class="key-btn" data-digit="1" type="button">1<span>OPT 1</span></button>
+              <button class="key-btn" data-digit="2" type="button">2<span>OPT 2</span></button>
+              <button class="key-btn" data-digit="3" type="button">3<span>OPT 3</span></button>
+              <button class="key-btn" data-digit="4" type="button">4<span>OPT 4</span></button>
+              <button class="key-btn" data-digit="5" type="button">5<span>JKL</span></button>
+              <button class="key-btn" data-digit="6" type="button">6<span>MNO</span></button>
+              <button class="key-btn" data-digit="7" type="button">7<span>PQRS</span></button>
+              <button class="key-btn" data-digit="8" type="button">8<span>TUV</span></button>
+              <button class="key-btn" data-digit="9" type="button">9<span>WXYZ</span></button>
+              <button class="key-btn key-util" data-digit="*" type="button">*<span>XFER</span></button>
+              <button class="key-btn" data-digit="0" type="button">0<span>CONC</span></button>
+              <button class="key-btn key-confirm" data-digit="#" type="button" id="poundKeyBtn">#<span>OK</span></button>
+            </div>
+            <p class="keypad-help" id="keypadHelp">
+              Private PIN: <strong>4821#</strong> · Instant book: <strong>1# / 2# / 3#</strong> · Warm transfer: <strong>*1#</strong> Dispatch, <strong>*2#</strong> Safety
+            </p>
+          </div>
+
+          <div class="card transcript-card">
+            <div class="card-head">
+              <span class="eyebrow">LIVE CONVERSATION</span>
+              <span class="small muted" id="connModeLabel">Twilio WebRTC</span>
+            </div>
+            <div class="transcript-scroll" id="transcriptScroll">
+              <div class="empty-chat">
+                <strong>Try saying naturally once connected:</strong>
+                <ul>
+                  <li><em>"Check my smart lock error 402"</em></li>
+                  <li><em>"Transfer me to Dispatch for the backup lockbox"</em></li>
+                  <li><em>"Wait—skip Mission, I need 2 beds with free parking under $250"</em></li>
+                  <li><em>"Book option 1!"</em></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: LIVE COMPANION TRIP CONSOLE -->
+      <section class="col-right">
+        <!-- Active Reservation & Verification Status Card -->
+        <div class="card trip-card" id="tripCard">
+          <div class="trip-top">
+            <div>
+              <span class="eyebrow" id="caseNumberLabel">CASE SR-0000 · SEATTLE</span>
+              <h2 class="trip-title" id="originalPropName">Pike &amp; Pine Cedar Loft</h2>
+              <p class="trip-meta" id="originalPropMeta">Capitol Hill · 2 nights · $390 paid</p>
+            </div>
+            <div class="badge-stack">
+              <span class="pin-badge locked" id="pinStatusBadge">🔒 PIN REQUIRED (4821#)</span>
+              <span class="credit-badge hidden" id="creditBadge">✦ $0 StayCover</span>
+            </div>
+          </div>
+          <div class="issue-strip" id="issueSummaryStrip"></div>
+
+          <!-- Shared Handoff Context Banner (proves zero-repeat warm transfer!) -->
+          <div class="handoff-box hidden" id="handoffBox">
+            <span class="eyebrow">ZERO-HOLD WARM TRANSFER · SHARED CONTEXT</span>
+            <ul id="handoffNotesList"></ul>
+          </div>
+        </div>
+
+        <!-- RESOLVED PASS CARD (Shown immediately on booking / lockbox / locksmith resolution!) -->
+        <div class="card resolution-card hidden" id="resolutionCard">
+          <span class="eyebrow">✓ RESOLUTION CONFIRMED LIVE</span>
+          <h2 id="resolutionTitle">You're Confirmed!</h2>
+          <p id="resolutionCopy"></p>
+          <div class="pass-grid" id="resolutionPassGrid"></div>
+        </div>
+
+        <!-- SMART-LOCK TELEMETRY CARD (Shown on Lockout scenario) -->
+        <div class="card lock-card hidden" id="smartLockCard">
+          <div class="spot-badge hidden" id="lockSpotBadge">🔑 SMART LOCK LIVE</div>
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">LIVE IOT SMART-LOCK TELEMETRY</span>
+              <h3 class="card-title" id="lockDeviceModel">August Pro Wi-Fi Bridge</h3>
+            </div>
+            <span class="lock-status-pill error" id="lockStatusPill">ERR-402</span>
+          </div>
+          <div class="lock-metrics">
+            <div><span class="muted small">BATTERY</span><strong id="lockBattery">14%</strong></div>
+            <div><span class="muted small">WI-FI BRIDGE</span><strong id="lockBridge">ONLINE</strong></div>
+            <div><span class="muted small">BACKUP LOCKBOX</span><strong id="lockBackupCode">LOCKED</strong></div>
+          </div>
+          <p class="small muted" id="lockDiagnosticNote"></p>
+        </div>
+
+        <!-- LIVE NEARBY REPLACEMENT STAYS (Real-time voice filtering!) -->
+        <div class="card stays-card" id="staysCard">
+          <div class="spot-badge hidden" id="staysSpotBadge">✨ SPEAK FILTERS OR PRESS 1#</div>
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">LIVE NEARBY VERIFIED STAYS · INSTANT CHECK-IN</span>
+              <h3 class="card-title" id="staysHeading">Available Tonight</h3>
+            </div>
+            <span class="chip" id="staysCountChip">4 matches</span>
+          </div>
+          <div class="filter-pills" id="activeFilterPills"></div>
+          <div class="stays-list" id="staysList"></div>
+        </div>
+
+        <!-- Guest Cross-Call Memory Card -->
+        <div class="card memory-card">
+          <div class="card-head">
+            <span class="eyebrow">PERSISTENT GUEST PROFILE · SQLITE MEMORY</span>
+            <span class="small muted" id="guestMemoryStats">0 past rescues</span>
+          </div>
+          <div class="pref-chips" id="savedPrefsList">
+            <span class="small muted">Speak preferences like "free parking" or "self check-in" — StayRescue remembers them on future calls.</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- COLLAPSIBLE JUDGE TOOLS DRAWER -->
+    <aside id="judgeDrawer" class="judge-drawer hidden" aria-label="Twilio Judge Inspector">
+      <div class="drawer-head">
+        <div>
+          <span class="eyebrow">TWILIO HACKATHON INSPECTOR</span>
+          <h3>Judge &amp; Protocol Tools</h3>
+        </div>
+        <button id="closeJudgeDrawerBtn" class="btn-ghost" type="button">✕ Close</button>
+      </div>
+      <div class="drawer-body">
+        <div class="drawer-sec">
+          <h4>Live Twilio Voice Stack</h4>
+          <div class="stack-pills" id="stackPills"></div>
+          <p class="small muted" id="pstnNotice"></p>
+        </div>
+
+        <div class="drawer-sec">
+          <h4>Call Your Real Phone (Twilio Outbound)</h4>
+          <div class="inline-row">
+            <input id="outboundPhoneInput" type="tel" placeholder="+14155550199" />
+            <input id="outboundPinInput" type="password" placeholder="PIN" class="hidden" />
+            <button id="outboundCallBtn" class="btn-outline" type="button">Call Me</button>
+          </div>
+          <div id="outboundStatus" class="small muted"></div>
+        </div>
+
+        <div class="drawer-sec">
+          <h4>Text / Protocol Simulator (No Mic Required)</h4>
+          <div class="sim-btns">
+            <button id="simConnectBtn" class="btn-outline" type="button">Connect Simulator</button>
+            <button id="simInterruptBtn" class="btn-ghost" type="button" disabled>Simulate Barge-In</button>
+            <button id="simReconnectBtn" class="btn-ghost" type="button" disabled>Test Reconnect</button>
+          </div>
+          <form id="simForm" class="inline-row">
+            <input
+              id="simTextInput"
+              type="text"
+              placeholder="e.g. 'Need 2 beds with parking under $240'"
+              disabled
+            />
+            <button id="simSendBtn" class="btn-outline" type="submit" disabled>Send</button>
+          </form>
+        </div>
+
+        <div class="drawer-sec">
+          <div class="card-head">
+            <h4>Live Conversation Relay Telemetry</h4>
+            <span class="small muted" id="sseStatusLabel">SSE: Connecting</span>
+          </div>
+          <div class="telemetry-log" id="telemetryLog"></div>
+        </div>
+
+        <div class="drawer-sec">
+          <button id="wipeGuestBtn" class="btn-danger" type="button">Reset Guest Memory</button>
+        </div>
+      </div>
+    </aside>
+
+    <script src="/vendor/twilio.min.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

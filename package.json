@@ -1,0 +1,47 @@
+{
+  "name": "stay-rescue",
+  "version": "1.0.0",
+  "description": "StayRescue — Zero-Hold 2 AM Hospitality Check-In Crisis & Instant Rebooking Voice AI Agent powered by Twilio Conversation Relay, ElevenLabs v4 multi-specialist warm transfers, private DTMF Guest PIN verification, live smart-lock diagnostics, and real-time SSE Trip Console.",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "tsx --test tests/*.test.ts",
+    "setup:twilio": "tsx scripts/setup-twilio.ts"
+  },
+  "keywords": [
+    "twilio",
+    "conversation-relay",
+    "voice-ai",
+    "hospitality",
+    "airbnb",
+    "concierge",
+    "hackathon",
+    "typescript",
+    "webrtc"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.52.0",
+    "@google/genai": "^1.0.0",
+    "@twilio/voice-sdk": "^2.15.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "openai": "^4.104.0",
+    "twilio": "^5.5.2",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.15.0",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}
