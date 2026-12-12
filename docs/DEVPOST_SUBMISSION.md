@@ -1,6 +1,7 @@
 # StayRescue — Devpost Submission Kit
 
 **Track:** Track 1 — The Voice AI Agent  
+**Live Demo URL (1-Click Browser WebRTC Call + Judge Tools):** `https://stay-rescue.onrender.com`  
 **Public Open-Source Repo (MIT):** `https://github.com/GiMoney/stay-rescue`
 
 ---
