@@ -1,11 +1,21 @@
 # StayRescue
 
+![StayRescue Cover](./docs/assets/cover.png)
+
 **Zero-Hold 2 AM Hospitality Check-In Crisis & Instant Rebooking Voice AI Agent powered by Twilio Conversation Relay.**
 
 > **Live Demo (1-Click Browser WebRTC Voice Call — No Login Required):**  
 > **https://stay-rescue.onrender.com**
 >
 > *Built for the [Twilio Voice AI Hackathon](https://twilio.devpost.com/) — Track 1: The Voice AI Agent · Open Source (MIT)*
+
+---
+
+## Live Trip Console & Architecture
+
+| Live Resolution Pass (Zero-Hold Warm Transfer + `$0` Net Rebooking) | Twilio Conversation Relay Architecture |
+|---|---|
+| ![StayRescue Live Resolution](./docs/assets/screenshot-live-resolution.png) | ![StayRescue Architecture](./docs/assets/architecture.png) |
 
 ---
 
