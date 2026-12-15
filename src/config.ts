@@ -36,6 +36,8 @@ export interface AppConfig {
   allowLocalSimulator: boolean;
   outboundDemoPin: string;
   maxOutboundPerNumberPerDay: number;
+  maxGlobalOutboundPerDay: number;
+  maxVoiceTokensPerIpPerHour: number;
   outboundAllowedPrefixes: string[];
   maxCallDurationSeconds: number;
   enableSmsSummary: boolean;
@@ -137,6 +139,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     allowLocalSimulator: parseBool(env.ALLOW_LOCAL_SIMULATOR, true),
     outboundDemoPin: env.OUTBOUND_DEMO_PIN?.trim() || "",
     maxOutboundPerNumberPerDay: parseIntOr(env.MAX_OUTBOUND_PER_NUMBER_PER_DAY, 3),
+    maxGlobalOutboundPerDay: parseIntOr(env.MAX_GLOBAL_OUTBOUND_PER_DAY, 15),
+    maxVoiceTokensPerIpPerHour: parseIntOr(env.MAX_VOICE_TOKENS_PER_IP_PER_HOUR, 30),
     outboundAllowedPrefixes: allowedPrefixes.length > 0 ? allowedPrefixes : ["+1"],
     maxCallDurationSeconds: parseIntOr(env.MAX_CALL_DURATION_SECONDS, 600),
     enableSmsSummary: parseBool(env.ENABLE_SMS_SUMMARY, false),

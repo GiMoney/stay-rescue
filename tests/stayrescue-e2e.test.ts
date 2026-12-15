@@ -241,3 +241,133 @@ test("Lockout scenario supports live smart-lock diagnostics, Marcus en-GB transf
     store.close();
   }
 });
+
+test("Hardening: SSE requires callerKey, voice-token rate-limits per IP, out-of-range options don't book Option 1, and warm transfers stay scenario-aware", async () => {
+  const store = new StayRescueStore(":memory:");
+  const config = loadConfig({
+    PORT: "0",
+    PUBLIC_BASE_URL: "http://localhost:0",
+    LLM_PROVIDER: "mock",
+    VALIDATE_TWILIO_SIGNATURE: "false",
+    ALLOW_LOCAL_SIMULATOR: "true",
+    TWILIO_ACCOUNT_SID: "AC00000000000000000000000000000000",
+    TWILIO_API_KEY_SID: "SK00000000000000000000000000000000",
+    TWILIO_API_KEY_SECRET: "test_secret_123456",
+    TWILIO_TWIML_APP_SID: "AP00000000000000000000000000000000",
+    MAX_VOICE_TOKENS_PER_IP_PER_HOUR: "2",
+  });
+  const server = createStayRescueServer({
+    config,
+    store,
+    llm: new MockLlmAdapter(),
+    silenceTimeoutMs: 60_000,
+  });
+
+  await new Promise<void>((r) => server.httpServer.listen(0, r));
+  const port = (server.httpServer.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const wsUrl = `ws://127.0.0.1:${port}/ws/simulator`;
+
+  try {
+    // 1. /api/events without callerKey must reject with 400 (no cross-caller leakage!)
+    const sseNoKey = await fetch(`${baseUrl}/api/events`);
+    assert.equal(sseNoKey.status, 400);
+
+    // 2. /api/voice-token rate limit (cap = 2 per IP per hour)
+    const tok1 = await fetch(`${baseUrl}/api/voice-token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identity: "judge_a" }),
+    });
+    const tok2 = await fetch(`${baseUrl}/api/voice-token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identity: "judge_a" }),
+    });
+    const tok3 = await fetch(`${baseUrl}/api/voice-token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identity: "judge_a" }),
+    });
+    assert.equal(tok1.status, 200);
+    assert.equal(tok2.status, 200);
+    assert.equal(tok3.status, 429);
+
+    // 3. Global 24h outbound rate limit cap
+    assert.equal(store.checkAndRecordOutboundRateLimit("+14155550101", 3, 2).allowed, true);
+    assert.equal(store.checkAndRecordOutboundRateLimit("+14155550102", 3, 2).allowed, true);
+    const blockedGlobal = store.checkAndRecordOutboundRateLimit("+14155550103", 3, 2);
+    assert.equal(blockedGlobal.allowed, false);
+    assert.equal(blockedGlobal.reason, "global");
+
+    // 4. Scenario-aware warm transfers & out-of-range stay selection guard
+    const { ws, received } = await openWs(wsUrl);
+    ws.send(
+      JSON.stringify({
+        type: "setup",
+        sessionId: "SR_HARDEN_1",
+        callSid: "CA_H1",
+        from: "guest_harden",
+        to: "+10000000000",
+        customParameters: {
+          callerKey: "guest_harden",
+          entryMode: "simulator",
+          scenarioId: "cancelled",
+        },
+      }),
+    );
+    await waitFor(() => received.some((m) => m.type === "text" && m.last === true));
+
+    // Verify PIN, then filter down to 1 stay
+    for (const d of "4821#") ws.send(JSON.stringify({ type: "dtmf", digit: d }));
+    await waitFor(() => store.getGuest("guest_harden")?.activeIncident.pinVerified === true);
+
+    ws.send(
+      JSON.stringify({
+        type: "prompt",
+        voicePrompt: "Skip Mission, I need 2 beds with free parking under $240!",
+        last: true,
+      }),
+    );
+    await waitFor(() => store.getGuest("guest_harden")?.activeIncident.matchedStays.length === 1);
+
+    // Punching out-of-range "4#" when only 1 stay matches MUST NOT silently book Option 1!
+    ws.send(JSON.stringify({ type: "dtmf", digit: "4" }));
+    ws.send(JSON.stringify({ type: "dtmf", digit: "#" }));
+    await waitFor(() =>
+      received.some(
+        (m) => m.type === "play" && String(m.source).endsWith("/audio/pin-error.wav"),
+      ),
+    );
+    assert.equal(store.getGuest("guest_harden")!.activeIncident.confirmedReplacement, null);
+    assert.notEqual(store.getGuest("guest_harden")!.activeIncident.status, "resolved");
+
+    // Transfer to Marcus on `cancelled` scenario (no smart lock!) -> must NOT mention porch planter!
+    for (const d of "*1#") ws.send(JSON.stringify({ type: "dtmf", digit: d }));
+    await waitFor(() => store.getGuest("guest_harden")?.activeIncident.activeSpecialist === "marcus");
+    const marcusTurn = [...store.getGuest("guest_harden")!.transcript]
+      .reverse()
+      .find((t) => t.specialistId === "marcus" && t.role === "assistant");
+    assert.ok(marcusTurn);
+    assert.equal(/porch planter|lockbox/i.test(marcusTurn.content), false);
+
+    // Transfer from Marcus -> Elena must attribute handoff to Marcus, not Chloe!
+    for (const d of "*2#") ws.send(JSON.stringify({ type: "dtmf", digit: d }));
+    await waitFor(() => store.getGuest("guest_harden")?.activeIncident.activeSpecialist === "elena");
+    const elenaTurn = [...store.getGuest("guest_harden")!.transcript]
+      .reverse()
+      .find((t) => t.specialistId === "elena" && t.role === "assistant");
+    assert.ok(elenaTurn);
+    assert.match(elenaTurn.content, /Marcus shared everything/i);
+
+    // Graceful end_call deletes reconnect snapshot
+    ws.send(JSON.stringify({ type: "prompt", voicePrompt: "Thanks, goodbye!", last: true }));
+    await waitFor(() => received.some((m) => m.type === "end"));
+    assert.equal(store.getSessionSnapshot("SR_HARDEN_1"), null);
+
+    ws.close();
+  } finally {
+    await server.close();
+    store.close();
+  }
+});

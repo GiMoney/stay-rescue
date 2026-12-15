@@ -145,7 +145,11 @@ export class MockLlmAdapter implements LlmAdapter {
         return { fullText: "", aborted: false, stoppedByTool: true, toolCallsExecuted, firstTokenLatencyMs: 1 };
       }
       if (!res.ok) {
-        return streamOut("Punch your four-digit guest PIN plus pound on the keypad first so I can lock in that booking!");
+        const errText = String(res.data?.error ?? "");
+        if (/PIN/i.test(errText)) {
+          return streamOut("Punch your four-digit guest PIN plus pound on the keypad first so I can lock in that booking!");
+        }
+        return streamOut(errText || "That option isn't available—pick one of the stays currently shown on your screen.");
       }
     }
 

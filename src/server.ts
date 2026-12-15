@@ -70,6 +70,28 @@ export function createStayRescueServer(deps: ServerDeps): StayRescueServer {
   const activeSessions = new Set<StayRescueRelaySession>();
   const startedAt = new Date().toISOString();
 
+  // Sliding-window per-IP rate limiter for /api/voice-token to protect Twilio credits.
+  const voiceTokenHitsByIp = new Map<string, number[]>();
+  const checkVoiceTokenRateLimit = (ip: string): boolean => {
+    const now = Date.now();
+    const windowMs = 60 * 60 * 1000;
+    const recent = (voiceTokenHitsByIp.get(ip) ?? []).filter((ts) => now - ts < windowMs);
+    if (recent.length >= config.maxVoiceTokensPerIpPerHour) {
+      voiceTokenHitsByIp.set(ip, recent);
+      return false;
+    }
+    recent.push(now);
+    voiceTokenHitsByIp.set(ip, recent);
+    if (voiceTokenHitsByIp.size > 500) {
+      for (const [key, timestamps] of voiceTokenHitsByIp) {
+        if (timestamps.every((ts) => now - ts >= windowMs)) {
+          voiceTokenHitsByIp.delete(key);
+        }
+      }
+    }
+    return true;
+  };
+
   app.get("/vendor/twilio.min.js", (_req, res) => {
     res.sendFile(VOICE_SDK_PATH);
   });
@@ -164,6 +186,14 @@ export function createStayRescueServer(deps: ServerDeps): StayRescueServer {
       });
       return;
     }
+    const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+    if (!checkVoiceTokenRateLimit(clientIp)) {
+      res.setHeader("Retry-After", "3600");
+      res.status(429).json({
+        error: "Hourly voice token limit reached for this IP. Please try again later.",
+      });
+      return;
+    }
     const identity =
       typeof req.body?.identity === "string" && req.body.identity.trim()
         ? req.body.identity.trim()
@@ -205,10 +235,14 @@ export function createStayRescueServer(deps: ServerDeps): StayRescueServer {
     const limit = store.checkAndRecordOutboundRateLimit(
       validation.normalized,
       config.maxOutboundPerNumberPerDay,
+      config.maxGlobalOutboundPerDay,
     );
     if (!limit.allowed) {
       res.status(429).json({
-        error: `Daily outbound cap (${config.maxOutboundPerNumberPerDay}/24h) reached.`,
+        error:
+          limit.reason === "global"
+            ? `Daily global outbound demo cap (${config.maxGlobalOutboundPerDay}/24h) reached.`
+            : `Daily outbound cap (${config.maxOutboundPerNumberPerDay}/24h) reached for this number.`,
       });
       return;
     }
@@ -293,7 +327,11 @@ export function createStayRescueServer(deps: ServerDeps): StayRescueServer {
     const filterCaller =
       typeof req.query.callerKey === "string" && req.query.callerKey.trim()
         ? req.query.callerKey.trim()
-        : null;
+        : "";
+    if (!filterCaller) {
+      res.status(400).json({ error: "Query parameter callerKey is required." });
+      return;
+    }
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
@@ -308,11 +346,11 @@ export function createStayRescueServer(deps: ServerDeps): StayRescueServer {
 
     const unsubscribe = eventBus.subscribe((payload) => {
       if (payload.type === "telemetry") {
-        if (!filterCaller || payload.event.callerKey === filterCaller) {
+        if (payload.event.callerKey === filterCaller) {
           writeEvent("telemetry", payload.event);
         }
       } else if (payload.type === "guest_state") {
-        if (!filterCaller || payload.state.callerKey === filterCaller) {
+        if (payload.state.callerKey === filterCaller) {
           writeEvent("guest_state", payload.state);
         }
       }

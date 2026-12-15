@@ -1,7 +1,24 @@
 (() => {
   "use strict";
 
-  const GUEST_KEY = "guest_web";
+  function getOrCreateGuestKey() {
+    const storageKey = "stayrescue_guest_key_v1";
+    try {
+      const existing = window.localStorage.getItem(storageKey);
+      if (existing && /^[a-zA-Z0-9_-]{6,48}$/.test(existing)) return existing;
+      const rand =
+        window.crypto && typeof window.crypto.randomUUID === "function"
+          ? window.crypto.randomUUID().replace(/-/g, "").slice(0, 10)
+          : Math.random().toString(36).slice(2, 12);
+      const created = `guest_${rand}`;
+      window.localStorage.setItem(storageKey, created);
+      return created;
+    } catch {
+      return `guest_${Math.random().toString(36).slice(2, 12)}`;
+    }
+  }
+
+  const GUEST_KEY = getOrCreateGuestKey();
   const el = (id) => document.getElementById(id);
 
   let bootstrap = null;
@@ -12,6 +29,7 @@
   // WebRTC Voice SDK
   let twilioDevice = null;
   let activeCall = null;
+  let isConnectingCall = false;
   let muted = false;
 
   // Protocol Simulator
@@ -85,7 +103,7 @@
     wrap.innerHTML = bootstrap.scenarios
       .map(
         (s) => `
-      <button class="scenario-btn ${s.id === selectedScenarioId ? "active" : ""}" data-scenario="${esc(s.id)}" type="button">
+      <button class="scenario-btn ${s.id === selectedScenarioId ? "active" : ""}" data-scenario="${esc(s.id)}" aria-pressed="${s.id === selectedScenarioId ? "true" : "false"}" type="button">
         <span class="scenario-btn-badge">${esc(s.badge)}</span>
         <span class="scenario-btn-title">${esc(s.title)}</span>
       </button>`,
@@ -497,6 +515,7 @@
 
   async function toggleCall() {
     stopAudition();
+    if (isConnectingCall) return;
     if (activeCall) {
       activeCall.disconnect();
       return;
@@ -511,6 +530,8 @@
 
     if (simConnected) disconnectSim();
 
+    isConnectingCall = true;
+    el("primaryCallBtn").disabled = true;
     try {
       setWave("sfx", "CONNECTING STAYRESCUE CONCIERGE...");
       el("primaryCallLabel").textContent = "CONNECTING...";
@@ -565,6 +586,9 @@
       setWave("idle", "UNABLE TO CONNECT");
       showToast(err instanceof Error ? err.message : String(err), "coral", 6500);
       updateCallBtn();
+    } finally {
+      isConnectingCall = false;
+      el("primaryCallBtn").disabled = false;
     }
   }
 
@@ -595,15 +619,20 @@
     selectedScenarioId = scenarioId;
     if (activeCall) activeCall.disconnect();
     if (simConnected) disconnectSim();
-    const res = await fetch("/api/incident/new", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ callerKey: GUEST_KEY, scenarioId }),
-    });
-    const data = await res.json();
-    if (data.guestState) {
-      renderGuestState(data.guestState);
-      showToast(`Loaded scenario: ${data.guestState.activeIncident.reservation.propertyName}`, "emerald", 3500);
+    try {
+      const res = await fetch("/api/incident/new", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callerKey: GUEST_KEY, scenarioId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (data.guestState) {
+        renderGuestState(data.guestState);
+        showToast(`Loaded scenario: ${data.guestState.activeIncident.reservation.propertyName}`, "emerald", 3500);
+      }
+    } catch (err) {
+      showToast(`Failed to switch scenario: ${err instanceof Error ? err.message : String(err)}`, "coral", 5000);
     }
   }
 
@@ -692,10 +721,18 @@
     const es = new EventSource(`/api/events?callerKey=${encodeURIComponent(GUEST_KEY)}`);
     es.addEventListener("hello", () => { el("sseStatusLabel").textContent = "SSE: Live"; });
     es.addEventListener("guest_state", (evt) => {
-      try { renderGuestState(JSON.parse(evt.data)); } catch {}
+      try {
+        renderGuestState(JSON.parse(evt.data));
+      } catch (err) {
+        console.error("StayRescue SSE guest_state error:", err);
+      }
     });
     es.addEventListener("telemetry", (evt) => {
-      try { prependTelemetry(JSON.parse(evt.data)); } catch {}
+      try {
+        prependTelemetry(JSON.parse(evt.data));
+      } catch (err) {
+        console.error("StayRescue SSE telemetry error:", err);
+      }
     });
     es.onerror = () => { el("sseStatusLabel").textContent = "SSE: Reconnecting..."; };
   }
@@ -730,6 +767,11 @@
 
     el("openJudgeDrawerBtn").addEventListener("click", () => el("judgeDrawer").classList.remove("hidden"));
     el("closeJudgeDrawerBtn").addEventListener("click", () => el("judgeDrawer").classList.add("hidden"));
+    window.addEventListener("keydown", (evt) => {
+      if (evt.key === "Escape" && !el("judgeDrawer").classList.contains("hidden")) {
+        el("judgeDrawer").classList.add("hidden");
+      }
+    });
     el("outboundCallBtn").addEventListener("click", () => void triggerOutbound());
     el("simConnectBtn").addEventListener("click", () => (simConnected ? disconnectSim() : connectSim(false)));
     el("simInterruptBtn").addEventListener("click", () => {
@@ -746,15 +788,20 @@
       inp.value = "";
     });
     el("wipeGuestBtn").addEventListener("click", async () => {
-      const r = await fetch("/api/incident/wipe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ callerKey: GUEST_KEY }),
-      });
-      const d = await r.json();
-      if (d.guestState) {
-        renderGuestState(d.guestState);
-        showToast("Guest memory cleared.", "amber", 3000);
+      try {
+        const r = await fetch("/api/incident/wipe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ callerKey: GUEST_KEY }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        if (d.guestState) {
+          renderGuestState(d.guestState);
+          showToast("Guest memory cleared.", "amber", 3000);
+        }
+      } catch (err) {
+        showToast(`Reset failed: ${err instanceof Error ? err.message : String(err)}`, "coral", 5000);
       }
     });
   }
@@ -763,6 +810,7 @@
     initWaveBars();
     bindEvents();
     const res = await fetch(`/api/bootstrap?callerKey=${encodeURIComponent(GUEST_KEY)}`);
+    if (!res.ok) throw new Error(`Bootstrap failed (HTTP ${res.status})`);
     bootstrap = await res.json();
 
     renderAuditions();

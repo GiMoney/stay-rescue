@@ -91,6 +91,9 @@ export class StayRescueRelaySession {
   private mediaPlaying = false;
   private maxDurationTimer: NodeJS.Timeout | null = null;
   private closed = false;
+  // Serializes state-mutating async handlers (setup, prompt, dtmf) so concurrent
+  // frames never read stale SQLite state_json, while interrupt/info stay immediate.
+  private messageQueue: Promise<void> = Promise.resolve();
 
   constructor(deps: RelaySessionDeps) {
     this.ws = deps.ws;
@@ -102,7 +105,7 @@ export class StayRescueRelaySession {
     this.silenceTimeoutMs = deps.silenceTimeoutMs ?? DEFAULT_SILENCE_TIMEOUT_MS;
 
     this.ws.on("message", (raw) => {
-      void this.onRawMessage(raw.toString());
+      this.onRawMessage(raw.toString());
     });
     this.ws.on("close", () => this.cleanup());
     this.ws.on("error", (err) => {
@@ -115,6 +118,23 @@ export class StayRescueRelaySession {
     });
   }
 
+  private enqueue(task: () => Promise<void> | void): void {
+    this.messageQueue = this.messageQueue
+      .then(async () => {
+        if (this.closed) return;
+        await task();
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.eventBus.emitTelemetry({
+          callerKey: this.callerKey || "unknown",
+          sessionId: this.sessionId || undefined,
+          kind: "error",
+          summary: `Session handler error: ${msg}`,
+        });
+      });
+  }
+
   private send(message: OutboundRelayMessage): void {
     if (this.closed || this.ws.readyState !== this.ws.OPEN) return;
     this.ws.send(JSON.stringify(message));
@@ -124,7 +144,7 @@ export class StayRescueRelaySession {
     return this.store.getOrCreateGuest(this.callerKey, { scenarioId: this.scenarioId });
   }
 
-  private async onRawMessage(raw: string): Promise<void> {
+  private onRawMessage(raw: string): void {
     let msg: InboundRelayMessage;
     try {
       msg = JSON.parse(raw) as InboundRelayMessage;
@@ -140,16 +160,20 @@ export class StayRescueRelaySession {
 
     switch (msg.type) {
       case "setup":
-        this.handleSetup(msg);
+        this.enqueue(() => this.handleSetup(msg));
         break;
       case "prompt":
-        await this.handlePrompt(msg);
+        if (msg.last !== false && (msg.voicePrompt ?? "").trim()) {
+          // Abort any in-flight LLM stream immediately so the queued turn runs without waiting.
+          this.cancelInFlightGeneration();
+        }
+        this.enqueue(() => this.handlePrompt(msg));
         break;
       case "interrupt":
         this.handleInterrupt(msg);
         break;
       case "dtmf":
-        await this.handleDtmf(msg);
+        this.enqueue(() => this.handleDtmf(msg));
         break;
       case "info":
         this.handleInfo(msg);
@@ -550,7 +574,7 @@ export class StayRescueRelaySession {
     this.dtmfTimer = setTimeout(() => {
       const code = this.dtmfBuffer;
       this.dtmfBuffer = "";
-      void this.processDtmfCode(code);
+      this.enqueue(() => this.processDtmfCode(code));
     }, DTMF_FLUSH_MS);
   }
 
@@ -611,7 +635,17 @@ export class StayRescueRelaySession {
         );
         return;
       }
-      await this.executeBookStay(optNum, undefined);
+      const bookRes = await this.executeBookStay(optNum, undefined);
+      if (!bookRes.ok) {
+        this.playSfx("pin-error");
+        const maxOpt = inc.matchedStays.length;
+        this.speakDirect(
+          inc.activeSpecialist,
+          maxOpt > 0
+            ? `Option ${optNum} isn't on your current list—there ${maxOpt === 1 ? "is 1 match" : `are ${maxOpt} matches`} on screen right now. Press ${maxOpt === 1 ? "1" : `1 through ${maxOpt}`} pound to confirm.`
+            : "There are no stays matching your current filters—tell me which filter to relax and I'll refresh your list.",
+        );
+      }
       return;
     }
 
@@ -953,6 +987,9 @@ export class StayRescueRelaySession {
         const farewell =
           String(args.farewell ?? "").trim() ||
           "Safe travels tonight! StayRescue is always here if you need anything else.";
+        if (this.sessionId) {
+          this.store.deleteSessionSnapshot(this.sessionId);
+        }
         this.send({
           type: "end",
           handoffData: JSON.stringify({ reason: "guest_hangup", farewell }),
@@ -972,6 +1009,10 @@ export class StayRescueRelaySession {
     const state = this.getState();
     const inc = state.activeIncident;
 
+    if (inc.matchedStays.length === 0) {
+      return { ok: false, data: { error: "No matching stays available to book." } };
+    }
+
     let stay =
       optionNumber !== undefined
         ? inc.matchedStays.find((s) => s.optionNumber === optionNumber)
@@ -984,11 +1025,28 @@ export class StayRescueRelaySession {
           s.neighborhood.toLowerCase().includes(needle),
       );
     }
+
+    // Never silently book Option 1 when the guest explicitly asked for an option
+    // number or property name that doesn't exist in the current filtered list.
+    if (!stay && (optionNumber !== undefined || Boolean(propertyName?.trim()))) {
+      return {
+        ok: false,
+        data: {
+          error:
+            optionNumber !== undefined
+              ? `Option ${optionNumber} is not in the current list (${inc.matchedStays.length} option${inc.matchedStays.length === 1 ? "" : "s"} available: 1..${inc.matchedStays.length}). Ask the guest which available option they want.`
+              : `No matched stay named "${propertyName}" is in the current list. Ask the guest to pick from the available options.`,
+          availableOptions: inc.matchedStays.map((s) => ({
+            optionNumber: s.optionNumber,
+            name: s.name,
+            neighborhood: s.neighborhood,
+          })),
+        },
+      };
+    }
+
     if (!stay) {
       stay = inc.matchedStays[0];
-    }
-    if (!stay) {
-      return { ok: false, data: { error: "No matching stays available to book." } };
     }
 
     // Automatically guarantee at least $75 StayCover rebooking protection!
@@ -1062,7 +1120,14 @@ export class StayRescueRelaySession {
         this.callerPhoneE164,
         `StayRescue CONFIRMED (${confirmationCode}): ${stay.name}, ${stay.addressHint}. Instant Door Code: ${stay.instantDoorCode}. Net due: $${guestNetDueUsd}.`,
         this.config,
-      ).catch(() => {});
+      ).catch((err) => {
+        this.eventBus.emitTelemetry({
+          callerKey: this.callerKey,
+          sessionId: this.sessionId,
+          kind: "error",
+          summary: `SMS confirmation delivery failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      });
     }
 
     return {
@@ -1081,6 +1146,7 @@ export class StayRescueRelaySession {
 
     this.cancelInFlightGeneration();
     const previousName = SPECIALISTS[inc.activeSpecialist].name;
+    const previousFirst = previousName.split(" ")[0];
     const nextSpec = SPECIALISTS[target];
 
     inc.activeSpecialist = target;
@@ -1103,11 +1169,15 @@ export class StayRescueRelaySession {
 
     let introLine = "";
     if (target === "marcus") {
-      introLine = `Hello ${inc.guestName}, Marcus Sterling here in Property and Locksmith Dispatch—Chloe briefed me completely, so you don't need to repeat a thing. ${inc.pinVerified ? "Your PIN is already cleared—want me to release the hidden backup lockbox code behind the porch planter, or dispatch a locksmith fourteen minutes away?" : "Punch your four-digit PIN plus pound on the keypad and I can release the backup mechanical lockbox code right behind the porch planter immediately."}`;
+      if (inc.smartLock) {
+        introLine = `Hello ${inc.guestName}, Marcus Sterling here in Property and Locksmith Dispatch—${previousFirst} briefed me completely, so you don't need to repeat a thing. ${inc.pinVerified ? "Your PIN is already cleared—want me to release the hidden backup lockbox code behind the porch planter, or dispatch a locksmith fourteen minutes away?" : "Punch your four-digit PIN plus pound on the keypad and I can release the backup mechanical lockbox code right behind the porch planter immediately."}`;
+      } else {
+        introLine = `Hello ${inc.guestName}, Marcus Sterling here in Property Access Operations—${previousFirst} passed me all your ${inc.reservation.city} notes, so no need to repeat anything. Since ${inc.reservation.propertyName} doesn't have an active smart lock to override, I can lock in any verified keyless stay on your screen right now—just say which option or press its number plus pound.`;
+      }
     } else if (target === "elena") {
-      introLine = `Hi ${inc.guestName}, this is Elena Vance, Trust and Safety Lead—Chloe shared everything with me, and your safety comes first. I've already flagged ${inc.reservation.propertyName} and unlocked a one hundred fifty dollar StayCover Emergency Upgrade on your screen. Tell me which verified Superhost property looks best and I'll move you right now.`;
+      introLine = `Hi ${inc.guestName}, this is Elena Vance, Trust and Safety Lead—${previousFirst} shared everything with me, and your safety comes first. I've already flagged ${inc.reservation.propertyName} and unlocked a one hundred fifty dollar StayCover Emergency Upgrade on your screen. Tell me which verified Superhost property looks best and I'll move you right now.`;
     } else {
-      introLine = `Chloe back with you, ${inc.guestName}! I have the full notes right here—ready to filter or lock in a replacement stay whenever you are.`;
+      introLine = `Chloe back with you, ${inc.guestName}! ${previousFirst} handed over the full notes—ready to filter or lock in a replacement stay whenever you are.`;
     }
 
     this.speakDirect(target, introLine);
@@ -1275,6 +1345,9 @@ export class StayRescueRelaySession {
     if (this.maxDurationTimer) clearTimeout(this.maxDurationTimer);
     this.maxDurationTimer = setTimeout(() => {
       if (this.closed) return;
+      if (this.sessionId) {
+        this.store.deleteSessionSnapshot(this.sessionId);
+      }
       this.send({
         type: "end",
         handoffData: JSON.stringify({
